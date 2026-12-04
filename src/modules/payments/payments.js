@@ -135,8 +135,8 @@ export function createPaymentsRouter(bookingsCollection, paymentsCollection) {
             },
           },
         ],
-        success_url: `${env.clientUrl}/dashboard/customer/payments/success?session_id={CHECKOUT_SESSION_ID}`,
-        cancel_url: `${env.clientUrl}/dashboard/customer/payments/cancel`,
+        success_url: `${env.clientUrl}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
+        cancel_url: `${env.clientUrl}/payment/cancel`,
         metadata: { bookingId: booking._id.toString(), customerEmail: booking.customerEmail },
       });
 
