@@ -1,4 +1,4 @@
-import { connectDatabase, getDatabase } from './src/config/db.js';
+﻿import { connectDatabase, getDatabase } from './src/config/db.js';
 import { env } from './src/config/env.js';
 import { createApp } from './src/app.js';
 
@@ -9,6 +9,7 @@ async function startServer() {
     const app = createApp({
       servicesCollection: database.collection('services'),
       usersCollection: database.collection('user'),
+      bookingsCollection: database.collection('bookings'),
     });
 
     app.listen(env.port, () => {
