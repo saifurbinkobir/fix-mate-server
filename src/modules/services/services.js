@@ -1,7 +1,7 @@
 import express from 'express';
 import { ObjectId } from 'mongodb';
 
-export function createServicesRouter(servicesCollection) {
+export function createServicesRouter(servicesCollection, usersCollection) {
   const router = express.Router();
 
   router.get('/', async (request, response, next) => {
@@ -12,6 +12,42 @@ export function createServicesRouter(servicesCollection) {
       const services = await servicesCollection.find(filter).sort({ createdAt: -1 }).toArray();
       const formattedServices = services.map((service) => ({ ...service, _id: service._id.toString() }));
       return response.json({ success: true, data: formattedServices });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  router.get('/:id', async (request, response, next) => {
+    try {
+      const service = await servicesCollection.findOne({
+        _id: new ObjectId(request.params.id),
+      });
+
+      if (!service) {
+        return response.status(404).json({
+          success: false,
+          message: 'Service not found.',
+        });
+      }
+
+      const technician = await usersCollection.findOne(
+        { email: service.technicianEmail },
+        { projection: { _id: 0, name: 1, image: 1, area: 1, bio: 1 } }
+      );
+
+      return response.json({
+        success: true,
+        data: {
+          ...service,
+          _id: service._id.toString(),
+          technician: technician || {
+            name: service.technicianName,
+            image: '',
+            area: '',
+            bio: '',
+          },
+        },
+      });
     } catch (error) {
       return next(error);
     }

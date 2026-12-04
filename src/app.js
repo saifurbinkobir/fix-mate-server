@@ -12,7 +12,7 @@ export function createApp({ servicesCollection, usersCollection }) {
   app.use(express.json());
 
   app.get('/', (request, response) => response.send('Fix Mate server is running'));
-  app.use('/api/services', createServicesRouter(servicesCollection));
+  app.use('/api/services', createServicesRouter(servicesCollection, usersCollection));
   app.use('/api/admin/services', createAdminServicesRouter(servicesCollection));
   app.use('/api/admin', createAdminUsersRouter(usersCollection, servicesCollection));
   app.use(notFoundHandler);
