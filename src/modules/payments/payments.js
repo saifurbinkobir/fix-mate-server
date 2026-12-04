@@ -3,6 +3,7 @@ import { ObjectId } from 'mongodb';
 import Stripe from 'stripe';
 
 import { env } from '../../config/env.js';
+import { verifyCustomer, verifyToken } from '../../middleware/auth.js';
 
 function formatPayment(payment) {
   return { ...payment, _id: payment._id.toString() };
@@ -84,16 +85,19 @@ async function savePaymentOnce(paymentsCollection, bookingsCollection, session) 
 export function createPaymentsRouter(bookingsCollection, paymentsCollection) {
   const router = express.Router();
 
-  router.post('/create-checkout-session', async (request, response, next) => {
+  router.post('/create-checkout-session', verifyToken, verifyCustomer, async (request, response, next) => {
     try {
       const stripe = createStripeClient();
       if (!stripe) {
         return response.status(500).json({ success: false, message: 'Stripe is not configured on the server.' });
       }
 
-      const { bookingId, customerEmail } = request.body;
-      if (!validId(bookingId) || typeof customerEmail !== 'string' || !customerEmail) {
-        return response.status(400).json({ success: false, message: 'A valid booking and customer email are required.' });
+      // The customer always comes from the token, never from the request body.
+      const { bookingId } = request.body;
+      const customerEmail = request.user.email;
+
+      if (!validId(bookingId)) {
+        return response.status(400).json({ success: false, message: 'A valid booking is required.' });
       }
 
       const booking = await bookingsCollection.findOne({ _id: new ObjectId(bookingId) });
@@ -142,7 +146,7 @@ export function createPaymentsRouter(bookingsCollection, paymentsCollection) {
     }
   });
 
-  router.get('/verify', async (request, response, next) => {
+  router.get('/verify', verifyToken, verifyCustomer, async (request, response, next) => {
     try {
       const stripe = createStripeClient();
       if (!stripe) {
@@ -155,6 +159,12 @@ export function createPaymentsRouter(bookingsCollection, paymentsCollection) {
       }
 
       const session = await stripe.checkout.sessions.retrieve(sessionId);
+
+      // A customer can only confirm a session that belongs to them.
+      if (session.metadata?.customerEmail !== request.user.email) {
+        return response.status(403).json({ success: false, message: 'This payment belongs to another customer.' });
+      }
+
       if (session.payment_status !== 'paid') {
         return response.status(400).json({ success: false, message: 'This payment has not been completed yet.' });
       }
@@ -170,12 +180,9 @@ export function createPaymentsRouter(bookingsCollection, paymentsCollection) {
     }
   });
 
-  router.get('/my', async (request, response, next) => {
+  router.get('/my', verifyToken, verifyCustomer, async (request, response, next) => {
     try {
-      const { customerEmail } = request.query;
-      if (typeof customerEmail !== 'string' || !customerEmail) {
-        return response.status(400).json({ success: false, message: 'A customer email is required.' });
-      }
+      const customerEmail = request.user.email;
 
       const payments = await paymentsCollection
         .find({ customerEmail })
@@ -183,6 +190,29 @@ export function createPaymentsRouter(bookingsCollection, paymentsCollection) {
         .toArray();
 
       return response.json({ success: true, data: payments.map(formatPayment) });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  return router;
+}
+
+// The admin transactions page lists every payment and the total revenue.
+export function createAdminPaymentsRouter(paymentsCollection) {
+  const router = express.Router();
+
+  router.get('/', async (request, response, next) => {
+    try {
+      const payments = await paymentsCollection.find({}).sort({ paidAt: -1 }).toArray();
+
+      // Revenue is the sum of every saved payment amount.
+      const totalRevenue = payments.reduce((total, payment) => total + payment.amount, 0);
+
+      return response.json({
+        success: true,
+        data: { payments: payments.map(formatPayment), totalRevenue },
+      });
     } catch (error) {
       return next(error);
     }

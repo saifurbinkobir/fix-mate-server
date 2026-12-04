@@ -70,14 +70,18 @@ export function createAdminUsersRouter(usersCollection, servicesCollection, book
 
   router.patch('/users/:id/role', async (request, response, next) => {
     try {
-      const { role, adminEmail } = request.body;
+      const { role } = request.body;
       if (!['customer', 'technician', 'admin'].includes(role)) {
         return response.status(400).json({ success: false, message: 'Invalid user role.' });
+      }
+      if (!ObjectId.isValid(request.params.id)) {
+        return response.status(400).json({ success: false, message: 'Invalid user id.' });
       }
 
       const user = await usersCollection.findOne({ _id: new ObjectId(request.params.id) });
       if (!user) return response.status(404).json({ success: false, message: 'User not found.' });
-      if (user.email === adminEmail) return response.status(400).json({ success: false, message: 'You cannot change your own role.' });
+      // The admin's own email comes from the token, so this check cannot be bypassed.
+      if (user.email === request.user.email) return response.status(400).json({ success: false, message: 'You cannot change your own role.' });
 
       const updatedUser = await usersCollection.findOneAndUpdate(
         { _id: user._id },

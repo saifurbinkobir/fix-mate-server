@@ -1,6 +1,7 @@
 import express from 'express';
 import { ObjectId } from 'mongodb';
 
+import { verifyTechnician, verifyToken } from '../../middleware/auth.js';
 import {
   MAX_PUBLIC_SERVICES,
   SERVICE_CATEGORIES,
@@ -68,20 +69,6 @@ export function createServicesRouter(servicesCollection, usersCollection) {
 
   router.get('/', async (request, response, next) => {
     try {
-      // The technician dashboard asks for its own services by email.
-      const technicianEmail =
-        typeof request.query.technicianEmail === 'string'
-          ? request.query.technicianEmail.trim()
-          : '';
-
-      if (technicianEmail) {
-        const services = await servicesCollection
-          .find({ technicianEmail })
-          .sort({ createdAt: -1 })
-          .toArray();
-        return response.json({ success: true, data: formatServices(services) });
-      }
-
       // Public browse page: search, filter and sort inside MongoDB.
       const filter = buildPublicServiceFilter(request.query);
       const sort = resolveServiceSort(request.query.sort);
@@ -93,6 +80,20 @@ export function createServicesRouter(servicesCollection, usersCollection) {
       }
 
       const services = await cursor.toArray();
+      return response.json({ success: true, data: formatServices(services) });
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  // The technician dashboard lists its own services. The owner comes from the
+  // token, so no email is accepted from the browser.
+  router.get('/mine', verifyToken, verifyTechnician, async (request, response, next) => {
+    try {
+      const services = await servicesCollection
+        .find({ technicianEmail: request.user.email })
+        .sort({ createdAt: -1 })
+        .toArray();
       return response.json({ success: true, data: formatServices(services) });
     } catch (error) {
       return next(error);
@@ -143,9 +144,35 @@ export function createServicesRouter(servicesCollection, usersCollection) {
     }
   });
 
-  router.post('/', async (request, response, next) => {
+  router.post('/', verifyToken, verifyTechnician, async (request, response, next) => {
     try {
-      const service = { ...request.body, approvalStatus: 'pending', isAvailable: true, createdAt: new Date() };
+      // The owner always comes from the token, never from the request body.
+      const technician = await usersCollection.findOne({ email: request.user.email });
+      if (!technician) {
+        return response.status(404).json({ success: false, message: 'Technician account not found.' });
+      }
+
+      const {
+        title, category, description, image, basePrice, estimatedDuration,
+        serviceMode, serviceArea,
+      } = request.body;
+
+      const service = {
+        title,
+        category,
+        description,
+        image,
+        basePrice,
+        estimatedDuration,
+        serviceMode,
+        serviceArea,
+        technicianName: technician.name,
+        technicianEmail: request.user.email,
+        approvalStatus: 'pending',
+        isAvailable: true,
+        createdAt: new Date(),
+      };
+
       const result = await servicesCollection.insertOne(service);
       return response.status(201).json({ success: true, data: { ...service, _id: result.insertedId.toString() } });
     } catch (error) {
@@ -153,15 +180,17 @@ export function createServicesRouter(servicesCollection, usersCollection) {
     }
   });
 
-  router.patch('/:id', async (request, response, next) => {
+  router.patch('/:id', verifyToken, verifyTechnician, async (request, response, next) => {
     try {
-      const { technicianEmail, isAvailable, ...serviceFields } = request.body;
+      const { technicianEmail, technicianName, isAvailable, ...serviceFields } = request.body;
       const updateFields = { ...serviceFields };
       if (typeof isAvailable === 'boolean') updateFields.isAvailable = isAvailable;
       if (Object.keys(serviceFields).length > 0) updateFields.approvalStatus = 'pending';
 
+      // technicianEmail comes from the token, so a technician can only edit
+      // services they own.
       const service = await servicesCollection.findOneAndUpdate(
-        { _id: new ObjectId(request.params.id), technicianEmail },
+        { _id: new ObjectId(request.params.id), technicianEmail: request.user.email },
         { $set: updateFields },
         { returnDocument: 'after' }
       );
@@ -173,11 +202,11 @@ export function createServicesRouter(servicesCollection, usersCollection) {
     }
   });
 
-  router.delete('/:id', async (request, response, next) => {
+  router.delete('/:id', verifyToken, verifyTechnician, async (request, response, next) => {
     try {
       const result = await servicesCollection.deleteOne({
         _id: new ObjectId(request.params.id),
-        technicianEmail: request.body.technicianEmail,
+        technicianEmail: request.user.email,
       });
 
       if (result.deletedCount === 0) return response.status(404).json({ success: false, message: 'Service not found for this technician.' });

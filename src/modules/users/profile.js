@@ -1,17 +1,19 @@
 ﻿import express from 'express';
 
+import { verifyToken } from '../../middleware/auth.js';
+
 export function createUserProfileRouter(usersCollection) {
   const router = express.Router();
 
-  router.patch('/profile', async (request, response, next) => {
+  router.patch('/profile', verifyToken, async (request, response, next) => {
     try {
-      const { email, name, phone, area, bio, image } = request.body;
+      const { name, phone, area, bio, image } = request.body;
       const profileValues = [name, phone, area, bio, image];
-      if (typeof email !== 'string' || !email.trim() ||
+      if (!request.user.email ||
           profileValues.some((value) => typeof value !== 'string')) {
         return response.status(400).json({
           success: false,
-          message: 'Provide a valid email, name, phone, area, bio, and image value.',
+          message: 'Provide a valid name, phone, area, bio, and image value.',
         });
       }
       if (!name.trim()) {
@@ -21,8 +23,9 @@ export function createUserProfileRouter(usersCollection) {
         });
       }
 
+      // The email comes from the token, so a user can only edit their own profile.
       const updatedUser = await usersCollection.findOneAndUpdate(
-        { email: email.trim() },
+        { email: request.user.email },
         {
           $set: {
             name: name.trim(),

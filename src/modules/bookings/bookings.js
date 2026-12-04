@@ -1,6 +1,8 @@
 ﻿import express from 'express';
 import { ObjectId } from 'mongodb';
 
+import { verifyCustomer, verifyTechnician, verifyToken } from '../../middleware/auth.js';
+
 function formatBooking(booking) {
   return { ...booking, _id: booking._id.toString() };
 }
@@ -12,10 +14,14 @@ function validId(id) {
 export function createBookingsRouter(bookingsCollection, servicesCollection, usersCollection) {
   const router = express.Router();
 
-  router.post('/', async (request, response, next) => {
+  router.post('/', verifyToken, verifyCustomer, async (request, response, next) => {
     try {
-      const { serviceId, customerName, customerEmail, customerPhone, address, preferredDate, problemDescription } = request.body;
-      if (!validId(serviceId) || !customerName || !customerEmail || !customerPhone || !address || !preferredDate || typeof problemDescription !== 'string' || problemDescription.trim().length < 20) {
+      const { serviceId, customerPhone, address, preferredDate, problemDescription } = request.body;
+
+      // The customer identity always comes from the token.
+      const customerEmail = request.user.email;
+
+      if (!validId(serviceId) || !customerPhone || !address || !preferredDate || typeof problemDescription !== 'string' || problemDescription.trim().length < 20) {
         return response.status(400).json({ success: false, message: 'Complete all request fields. Problem description must be at least 20 characters.' });
       }
 
@@ -65,11 +71,11 @@ export function createBookingsRouter(bookingsCollection, servicesCollection, use
     }
   });
 
-  router.get('/my', async (request, response, next) => {
+  router.get('/my', verifyToken, verifyCustomer, async (request, response, next) => {
     try {
-      const customerEmail = String(request.query.customerEmail || '');
-      const customer = await usersCollection.findOne({ email: customerEmail, role: 'customer' });
-      if (!customer) return response.status(403).json({ success: false, message: 'Customer account not found.' });
+      // The email comes from the token, so a customer can never read someone
+      // else's bookings by changing the query string.
+      const customerEmail = request.user.email;
       const bookings = await bookingsCollection.find({ customerEmail }).sort({ preferredDate: -1 }).toArray();
       return response.json({ success: true, data: bookings.map(formatBooking) });
     } catch (error) {
@@ -77,11 +83,9 @@ export function createBookingsRouter(bookingsCollection, servicesCollection, use
     }
   });
 
-  router.get('/technician', async (request, response, next) => {
+  router.get('/technician', verifyToken, verifyTechnician, async (request, response, next) => {
     try {
-      const technicianEmail = String(request.query.technicianEmail || '');
-      const technician = await usersCollection.findOne({ email: technicianEmail, role: 'technician' });
-      if (!technician) return response.status(403).json({ success: false, message: 'Technician account not found.' });
+      const technicianEmail = request.user.email;
       const bookings = await bookingsCollection.find({ technicianEmail }).sort({ preferredDate: 1 }).toArray();
       return response.json({ success: true, data: bookings.map(formatBooking) });
     } catch (error) {
@@ -89,12 +93,12 @@ export function createBookingsRouter(bookingsCollection, servicesCollection, use
     }
   });
 
-  router.patch('/:id/cancel', async (request, response, next) => {
+  router.patch('/:id/cancel', verifyToken, verifyCustomer, async (request, response, next) => {
     try {
       if (!validId(request.params.id)) return response.status(400).json({ success: false, message: 'Invalid booking ID.' });
-      const { customerEmail } = request.body;
+      // Ownership comes from the token; someone else's booking simply is not found.
       const booking = await bookingsCollection.findOneAndUpdate(
-        { _id: new ObjectId(request.params.id), customerEmail, status: 'requested' },
+        { _id: new ObjectId(request.params.id), customerEmail: request.user.email, status: 'requested' },
         { $set: { status: 'cancelled' } },
         { returnDocument: 'after' }
       );
@@ -105,10 +109,11 @@ export function createBookingsRouter(bookingsCollection, servicesCollection, use
     }
   });
 
-  router.patch('/:id/status', async (request, response, next) => {
+  router.patch('/:id/status', verifyToken, verifyTechnician, async (request, response, next) => {
     try {
       if (!validId(request.params.id)) return response.status(400).json({ success: false, message: 'Invalid booking ID.' });
-      const { technicianEmail, status, finalAmount } = request.body;
+      const { status, finalAmount } = request.body;
+      const technicianEmail = request.user.email;
       const booking = await bookingsCollection.findOne({ _id: new ObjectId(request.params.id), technicianEmail });
       if (!booking) return response.status(404).json({ success: false, message: 'Booking was not found for this technician.' });
       const allowedTransitions = { requested: ['accepted', 'rejected'], accepted: ['in-progress'], 'in-progress': ['completed'] };
