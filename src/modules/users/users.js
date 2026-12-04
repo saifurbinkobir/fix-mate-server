@@ -1,17 +1,55 @@
 import express from 'express';
 import { ObjectId } from 'mongodb';
 
-export function createAdminUsersRouter(usersCollection, servicesCollection) {
+import {
+  APPROVAL_STATUSES,
+  BOOKING_STATUSES,
+  USER_ROLES,
+} from '../../config/statusOptions.js';
+
+// Count the documents for each allowed value of one field.
+// The result is already in the shape the dashboard charts expect.
+async function countByField(collection, field, values) {
+  const counts = await Promise.all(
+    values.map((value) => collection.countDocuments({ [field]: value }))
+  );
+
+  return values.map((value, index) => ({ label: value, count: counts[index] }));
+}
+
+export function createAdminUsersRouter(usersCollection, servicesCollection, bookingsCollection) {
   const router = express.Router();
 
   router.get('/stats', async (request, response, next) => {
     try {
-      const [totalUsers, totalTechnicians, pendingServices] = await Promise.all([
+      // Every count runs at the same time so the dashboard loads quickly.
+      const [
+        totalUsers,
+        totalTechnicians,
+        pendingServices,
+        usersByRole,
+        servicesByApproval,
+        bookingsByStatus,
+      ] = await Promise.all([
         usersCollection.countDocuments(),
         usersCollection.countDocuments({ role: 'technician' }),
         servicesCollection.countDocuments({ approvalStatus: 'pending' }),
+        countByField(usersCollection, 'role', USER_ROLES),
+        countByField(servicesCollection, 'approvalStatus', APPROVAL_STATUSES),
+        countByField(bookingsCollection, 'status', BOOKING_STATUSES),
       ]);
-      return response.json({ success: true, data: { totalUsers, totalTechnicians, pendingServices } });
+
+      return response.json({
+        success: true,
+        data: {
+          totalUsers,
+          totalTechnicians,
+          pendingServices,
+          usersByRole,
+          servicesByApproval,
+          bookingsByStatus,
+        },
+      });
     } catch (error) {
       return next(error);
     }

@@ -19,7 +19,7 @@ export function createApp({ servicesCollection, usersCollection, bookingsCollect
   app.use('/api/bookings', createBookingsRouter(bookingsCollection, servicesCollection, usersCollection));
   app.use('/api/admin/bookings', createAdminBookingsRouter(bookingsCollection));
   app.use('/api/admin/services', createAdminServicesRouter(servicesCollection));
-  app.use('/api/admin', createAdminUsersRouter(usersCollection, servicesCollection));
+  app.use('/api/admin', createAdminUsersRouter(usersCollection, servicesCollection, bookingsCollection));
   app.use(notFoundHandler);
   app.use(errorHandler);
   return app;
