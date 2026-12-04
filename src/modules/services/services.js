@@ -1,17 +1,99 @@
 import express from 'express';
 import { ObjectId } from 'mongodb';
 
+import {
+  MAX_PUBLIC_SERVICES,
+  SERVICE_CATEGORIES,
+  SERVICE_MODES,
+  SERVICE_SORT_OPTIONS,
+} from '../../config/serviceOptions.js';
+
+function formatService(service) {
+  return { ...service, _id: service._id.toString() };
+}
+
+function formatServices(services) {
+  return services.map(formatService);
+}
+
+// Search text goes into a MongoDB regex, so regex characters must be escaped.
+// Without this, a search like "a+b" could behave in unexpected ways.
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Build the MongoDB filter for public pages. Public services must always be
+// approved and available. Invalid filter values are ignored instead of
+// breaking the request.
+function buildPublicServiceFilter(query) {
+  const filter = { approvalStatus: 'approved', isAvailable: true };
+
+  const search = typeof query.search === 'string' ? query.search.trim() : '';
+  if (search) {
+    const safeSearch = escapeRegex(search.slice(0, 100));
+    filter.$or = [
+      { title: { $regex: safeSearch, $options: 'i' } },
+      { category: { $regex: safeSearch, $options: 'i' } },
+    ];
+  }
+
+  if (SERVICE_CATEGORIES.includes(query.category)) {
+    filter.category = query.category;
+  }
+
+  // The guide calls this query parameter "serviceMode"; the client guide
+  // calls it "mode". Accept both so either URL works.
+  const serviceMode = query.serviceMode ?? query.mode;
+  if (SERVICE_MODES.includes(serviceMode)) {
+    filter.serviceMode = serviceMode;
+  }
+
+  return filter;
+}
+
+function resolveServiceSort(sortValue) {
+  return SERVICE_SORT_OPTIONS[sortValue] ?? SERVICE_SORT_OPTIONS.newest;
+}
+
+function resolveServiceLimit(limitValue) {
+  const limit = Number(limitValue);
+  if (!Number.isInteger(limit) || limit < 1) {
+    return 0; // 0 means "do not limit the results".
+  }
+  return Math.min(limit, MAX_PUBLIC_SERVICES);
+}
+
 export function createServicesRouter(servicesCollection, usersCollection) {
   const router = express.Router();
 
   router.get('/', async (request, response, next) => {
     try {
-      const filter = request.query.technicianEmail
-        ? { technicianEmail: request.query.technicianEmail }
-        : {};
-      const services = await servicesCollection.find(filter).sort({ createdAt: -1 }).toArray();
-      const formattedServices = services.map((service) => ({ ...service, _id: service._id.toString() }));
-      return response.json({ success: true, data: formattedServices });
+      // The technician dashboard asks for its own services by email.
+      const technicianEmail =
+        typeof request.query.technicianEmail === 'string'
+          ? request.query.technicianEmail.trim()
+          : '';
+
+      if (technicianEmail) {
+        const services = await servicesCollection
+          .find({ technicianEmail })
+          .sort({ createdAt: -1 })
+          .toArray();
+        return response.json({ success: true, data: formatServices(services) });
+      }
+
+      // Public browse page: search, filter and sort inside MongoDB.
+      const filter = buildPublicServiceFilter(request.query);
+      const sort = resolveServiceSort(request.query.sort);
+      const limit = resolveServiceLimit(request.query.limit);
+
+      let cursor = servicesCollection.find(filter).sort(sort);
+      if (limit > 0) {
+        cursor = cursor.limit(limit);
+      }
+
+      const services = await cursor.toArray();
+      return response.json({ success: true, data: formatServices(services) });
     } catch (error) {
       return next(error);
     }
@@ -19,8 +101,16 @@ export function createServicesRouter(servicesCollection, usersCollection) {
 
   router.get('/:id', async (request, response, next) => {
     try {
+      // A malformed id can never match a service, so treat it as not found.
+      if (!ObjectId.isValid(request.params.id)) {
+        return response.status(404).json({ success: false, message: 'Service not found.' });
+      }
+
+      // Public details only exist for approved and available services.
       const service = await servicesCollection.findOne({
         _id: new ObjectId(request.params.id),
+        approvalStatus: 'approved',
+        isAvailable: true,
       });
 
       if (!service) {
